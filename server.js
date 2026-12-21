@@ -5,10 +5,13 @@ import pg from 'pg';
 import app from './tally-app.js';
 
 try { process.loadEnvFile(new URL('settings.txt', import.meta.url)); } catch { /* no settings.txt: use the host's own settings */ }
-const { DATABASE_URL, ADMIN_PIN = '', PORT = 3000 } = process.env;
+const { DATABASE_URL, ADMIN_PIN = '', OWNER_PIN = '', PORT = 3000 } = process.env;
 const stop = m => { console.error('\n' + m + '\n'); process.exit(1); };
 if (!DATABASE_URL) stop('DATABASE_URL is missing. Put your Postgres link in settings.txt.');
-if (ADMIN_PIN.length < 6 || ADMIN_PIN === 'change-me') stop('Set your own ADMIN_PIN in settings.txt, 6 characters or more.');
+if (OWNER_PIN.length < 8 || OWNER_PIN === 'change-me') { // the clubs keep working, but no club can be added
+  if (ADMIN_PIN.length < 6) stop('Set your own OWNER_PIN, 8 characters or more, in settings.txt or in your host\'s environment variables.');
+  console.log('OWNER_PIN is missing or too short, so the owner page is off.');
+}
 
 // Postgres sends big numbers as text; the app wants numbers
 pg.types.setTypeParser(20, Number);
@@ -55,7 +58,7 @@ const DB = {
   },
 };
 const { PAYSTACK_SECRET, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID } = process.env;
-const env = { DB, ADMIN_PIN, PAYSTACK_SECRET, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID };
+const env = { DB, ADMIN_PIN, OWNER_PIN: OWNER_PIN === 'change-me' ? '' : OWNER_PIN, PAYSTACK_SECRET, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID };
 
 let lastVisit = 0;
 const server = http.createServer(async (req, res) => {
@@ -92,5 +95,6 @@ server.listen(PORT, () => {
   const ip = wifi();
   console.log(ip ? `  Server address for the admin app (same Wi-Fi):  http://${ip}:${PORT}` : '  This laptop is not on any Wi-Fi, so phones cannot reach it.');
   console.log(`  On this laptop only:                            http://localhost:${PORT}`);
+  console.log('  Owner page: add /owner to the address');
   console.log('\nPress Ctrl+C to stop it.\n');
 });
