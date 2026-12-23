@@ -58,7 +58,7 @@ var Tally = (() => {
       el.innerHTML = `<header><h1>${E(view.club)}</h1><p>${day(view.day)}</p></header><main>
       ${offline ? `<div class="msg">No network. This is what this phone saved at ${clock(offline)}. It updates once you are back online.</div>` : ''}
       ${view.report ? `<section><h2>Money report</h2>${reportRows(view.report)}</section>` : ''}
-      ${mine.length ? `<section><h2>${mine.length > 1 ? 'Your tally numbers' : 'Your tally number'}</h2><div class="tags">${mine.map(t => `<div class="tag">${t.no}<span>${E(t.name)}</span><span>Set ${Math.ceil(t.no / (view.side * 2))}, ${E(team(view.teams, view.side, t.no))}</span></div>`).join('')}</div><p class="mut">Paid. Your numbers stay on this phone, even with no network: open this page again or scan the same QR code.</p><button data-a="image">Save as image</button></section>` : ''}
+      ${mine.length ? `<section><h2>${mine.length > 1 ? 'Your tally numbers' : 'Your tally number'}</h2><div class="tags">${mine.map(t => `<div class="tag ${(t.no - 1) % (view.side * 2) < view.side ? 'a' : 'b'}">${t.no}<span>${E(t.name)}</span><span>Set ${Math.ceil(t.no / (view.side * 2))}, ${E(team(view.teams, view.side, t.no))}</span></div>`).join('')}</div><p class="mut">Paid. Your numbers stay on this phone, even with no network: open this page again or scan the same QR code.</p><button data-a="image">Save as image</button></section>` : ''}
       ${owed.map(o => `<div class="msg">Your ${N(o.amount)} arrived after the last tally was taken. Show this to the tally admin for a refund. Ref ${E(o.ref)}.</div>`).join('')}
       ${no.map(o => `<div class="msg">The admin did not find your ${N(o.amount)} payment (ref ${E(o.ref)}). If you paid, show them your receipt or this code.</div>`).join('')}
       ${wait.map(o => o.method === 'online' ? `<section class="item"><h3>Checking your ${N(o.amount)} payment</h3><p class="mut">Your numbers appear here once it is confirmed.</p><button data-drop="${E(o.id)}">I did not pay. Remove this</button></section>`
@@ -81,20 +81,24 @@ var Tally = (() => {
     }, 1000);
     function saveImage() { // a picture of the player's numbers, to keep in their photos
       const list = orders.flatMap(o => o.tickets.map(t => ({ ...t, ref: o.ref })));
-      const W = 1080, row = 190, H = 300 + list.length * row + 120, c = document.createElement('canvas'), g = c.getContext('2d');
+      const W = 1080, row = 210, H = 300 + list.length * row + 110, c = document.createElement('canvas'), g = c.getContext('2d');
       const font = (w, s) => `${w} ${s}px "Barlow Semi Condensed", Barlow, system-ui, sans-serif`;
       const fit = (t, max) => { t = String(t); if (g.measureText(t).width <= max) return t; while (t && g.measureText(t + '…').width > max) t = t.slice(0, -1); return t + '…'; };
       c.width = W; c.height = H;
       g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
-      g.fillStyle = '#0a5c38'; g.fillRect(0, 0, W, 240);
+      for (let x = 0; x < W; x += 88) { g.fillStyle = x % 176 ? '#0c6840' : '#0a5c38'; g.fillRect(x, 0, 88, 240); } // mown grass
+      g.fillStyle = '#fff'; g.fillRect(0, 240, W, 5);
+      const SHIRT = [[25, 0], [40, 0], [50, 6], [60, 0], [75, 0], [100, 15], [91, 33], [80, 28], [80, 100], [20, 100], [20, 28], [9, 33], [0, 15]]; // same shape as .tag in site.css
+      const shirt = (x, y, w, h) => { g.beginPath(); SHIRT.forEach(([a, b], k) => g[k ? 'lineTo' : 'moveTo'](x + a * w / 100, y + b * h / 100)); g.closePath(); };
       g.fillStyle = '#fff'; g.font = font(700, 68); g.fillText(fit(view.club, W - 120), 60, 115);
       g.fillStyle = '#ffd02e'; g.font = font(600, 42); g.fillText(day(view.day), 60, 185);
       list.forEach((t, i) => {
-        const y = 290 + i * row;
-        g.fillStyle = '#ffd02e'; if (g.roundRect) { g.beginPath(); g.roundRect(60, y, 210, 150, 24); g.fill(); } else g.fillRect(60, y, 210, 150);
-        g.fillStyle = '#10291d'; g.font = font(700, 100); g.textAlign = 'center'; g.fillText(t.no, 165, y + 112); g.textAlign = 'left';
-        g.font = font(700, 50); g.fillText(fit(t.name, W - 370), 310, y + 62);
-        g.fillStyle = '#51675b'; g.font = font(500, 36); g.fillText(fit(`Set ${Math.ceil(t.no / (view.side * 2))}, ${team(view.teams, view.side, t.no)}. Ref ${t.ref}`, W - 370), 310, y + 122);
+        const y = 285 + i * row, b = (t.no - 1) % (view.side * 2) >= view.side; // team B wears white
+        shirt(50, y, 230, 180); g.fillStyle = b ? '#fff' : '#ffd02e'; g.fill();
+        if (b) { g.lineWidth = 4; g.strokeStyle = '#0a5c38'; g.stroke(); }
+        g.fillStyle = b ? '#0a5c38' : '#10291d'; g.font = font(700, 84); g.textAlign = 'center'; g.fillText(t.no, 165, y + 140); g.textAlign = 'left';
+        g.font = font(700, 50); g.fillText(fit(t.name, W - 370), 310, y + 78);
+        g.fillStyle = '#51675b'; g.font = font(500, 36); g.fillText(fit(`Set ${Math.ceil(t.no / (view.side * 2))}, ${team(view.teams, view.side, t.no)}. Ref ${t.ref}`, W - 370), 310, y + 138);
       });
       g.fillStyle = '#51675b'; g.font = font(500, 34); g.fillText('Paid. Show this to the tally admin if asked.', 60, H - 60);
       // made at once, not in a callback, so phones still allow the share sheet
