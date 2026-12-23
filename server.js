@@ -1,8 +1,8 @@
-// Starts the tally app and connects it to Postgres.
+// Starts the tally app and connects it to Postgres (like Program.cs). Requests go to Startup.js.
 import http from 'node:http';
-import os from 'node:os';
-import pg from 'pg';
-import app from './tally-app.js';
+import app from './Startup.js';
+import { connect } from './Data/PostgresDatabase.js';
+import { wifi, originFor } from './Helpers/Network.js';
 
 try { process.loadEnvFile(new URL('settings.txt', import.meta.url)); } catch { /* no settings.txt: use the host's own settings */ }
 const { DATABASE_URL, ADMIN_PIN = '', OWNER_PIN = '', PORT = 3000 } = process.env;
@@ -13,50 +13,9 @@ if (OWNER_PIN.length < 8 || OWNER_PIN === 'change-me') { // the clubs keep worki
   console.log('OWNER_PIN is missing or too short, so the owner page is off.');
 }
 
-// Postgres sends big numbers as text; the app wants numbers
-pg.types.setTypeParser(20, Number);
-pg.types.setTypeParser(1700, Number);
-const pool = new pg.Pool({ connectionString: DATABASE_URL, max: 8, connectionTimeoutMillis: 15000 });
-pool.on('error', e => console.error('Database connection dropped:', e.message));
+const DB = connect(DATABASE_URL);
 
-function translate(q) { // the app's SQL, in Postgres wording
-  if (q.startsWith('CREATE TABLE')) q = q.replace('INTEGER PRIMARY KEY AUTOINCREMENT', 'BIGSERIAL PRIMARY KEY').replace(/\bINTEGER\b/g, 'BIGINT').replace(/\bREAL\b/g, 'DOUBLE PRECISION');
-  let n = 0;
-  return q.replace(/\?(\d*)/g, (_, d) => '$' + (d || ++n));
-}
-// When the admin opens the app on the laptop itself, "localhost" must never get into the QR code:
-// on another phone it means that phone. Use the laptop's Wi-Fi address, or PUBLIC_URL if set.
-function wifi() {
-  const rank = n => (/virtual|vethernet|vmware|vbox|docker|wsl|tailscale|vpn|tun|br-/i.test(n) ? 2 : /wi-?fi|wlan|wlp|wireless|^en0$/i.test(n) ? 0 : 1);
-  return Object.entries(os.networkInterfaces()).flatMap(([n, l]) => l.filter(a => a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.')).map(a => ({ r: rank(n), ip: a.address }))).sort((a, b) => a.r - b.r)[0]?.ip;
-}
-function originFor(req) {
-  if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/+$/, '');
-  const host = req.headers.host || '', ip = wifi();
-  if (/^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(host) && ip) return `http://${ip}:${PORT}`;
-  return `${String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim() === 'https' ? 'https' : 'http'}://${host}`;
-}
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Max-Age': '86400' }; // lets the admin app talk to this server
-const stmt = (q, args = []) => ({
-  bind: (...a) => stmt(q, a),
-  run_on: async c => { const r = await c.query(translate(q), args.map(a => a ?? null)); return { results: r.rows, meta: { changes: r.rowCount } }; },
-  async first() { return (await this.run_on(pool)).results[0] ?? null; },
-  all() { return this.run_on(pool); },
-  run() { return this.run_on(pool); },
-});
-const DB = {
-  prepare: q => stmt(q),
-  async batch(list) { // all or nothing
-    const c = await pool.connect();
-    try {
-      await c.query('BEGIN');
-      const out = [];
-      for (const s of list) out.push(await s.run_on(c));
-      await c.query('COMMIT');
-      return out;
-    } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
-  },
-};
 const { PAYSTACK_SECRET, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID } = process.env;
 const env = { DB, ADMIN_PIN, OWNER_PIN: OWNER_PIN === 'change-me' ? '' : OWNER_PIN, PAYSTACK_SECRET, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID };
 
@@ -73,7 +32,7 @@ const server = http.createServer(async (req, res) => {
     const headers = { 'cf-connecting-ip': ip };
     if (req.headers.authorization) headers.authorization = req.headers.authorization;
     const body = req.method === 'POST' ? Buffer.concat(parts) : undefined;
-    const r = await app.fetch(new Request(new URL(req.url, originFor(req)), { method: req.method === 'POST' ? 'POST' : 'GET', headers, body }), env);
+    const r = await app.fetch(new Request(new URL(req.url, originFor(req, PORT)), { method: req.method === 'POST' ? 'POST' : 'GET', headers, body }), env);
     res.writeHead(r.status, { ...Object.fromEntries(r.headers), ...CORS });
     res.end(Buffer.from(await r.arrayBuffer()));
   } catch (e) { console.error(e); if (!res.headersSent) res.writeHead(400); res.end(); }
